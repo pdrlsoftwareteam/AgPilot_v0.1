@@ -1192,8 +1192,22 @@ size_t AP_PDRL_Logger::getFileSignature(uint8_t *currentHashFileName,unsigned ch
         free(filename);
         return -1;
     }
-    static mbedtls_sha256_context sha;
-    char tmpBuff[1024] = {0};
+    // static mbedtls_sha256_context sha;
+    // char tmpBuff[1024] = {0};
+    // unsigned char tmpHashBuffer[32];
+    // int readBy;
+
+    // mbedtls_sha256_init(&sha);
+    // mbedtls_sha256_starts(&sha, 0);
+
+    // while((readBy = AP::FS().read(outPutFile_fd,tmpBuff, sizeof(tmpBuff))) > 0)
+    // {
+    //     EXPECT_DELAY_MS(100);
+    //     mbedtls_sha256_update(&sha,(unsigned char*)tmpBuff,readBy);
+    // }
+
+	 static mbedtls_sha256_context sha;
+    static char tmpBuff[4096];          // CHANGED: 4 KB, and static (not on the stack)
     unsigned char tmpHashBuffer[32];
     int readBy;
 
@@ -1202,7 +1216,7 @@ size_t AP_PDRL_Logger::getFileSignature(uint8_t *currentHashFileName,unsigned ch
 
     while((readBy = AP::FS().read(outPutFile_fd,tmpBuff, sizeof(tmpBuff))) > 0)
     {
-        EXPECT_DELAY_MS(100);
+        EXPECT_DELAY_MS(1000);          // CHANGED: more time per chunk for the watchdog
         mbedtls_sha256_update(&sha,(unsigned char*)tmpBuff,readBy);
     }
     AP::FS().close(outPutFile_fd);
@@ -1446,29 +1460,70 @@ size_t AP_PDRL_Logger::encryptHash(char* buffer,size_t dataLenght)
     return olen;
 }
 
+// size_t AP_PDRL_Logger::encryptHashUsingPublicKey(unsigned char* hashBuff,unsigned char* outBuff,size_t outBuffSize)
+// {
+//     mbedtls_ctr_drbg_context ctr_drbg;
+//     mbedtls_entropy_context entropy;
+//     int ret = 0;
+//     size_t olen = 0;
+//     const char *pers = "rsa_encrypt";
+
+//     mbedtls_ctr_drbg_init( &ctr_drbg );
+//     mbedtls_entropy_init( &entropy );
+
+//     if( ( ret = mbedtls_ctr_drbg_seed( &ctr_drbg, mbedtls_entropy_func, &entropy,(const unsigned char *) pers,
+//             strlen( pers ) ) ) != 0 )
+//     {
+//         return olen;
+//     }
+
+//     mbedtls_pk_context pk;
+//     mbedtls_pk_init(&pk);
+//     if( ( ret = mbedtls_pk_parse_public_key( &pk,(unsigned char*)pdrlPublicKey ,strlen(pdrlPublicKey)+1) ) != 0 )
+//     {
+//         goto exit;
+//     }
+//     if( ( ret = mbedtls_pk_encrypt( &pk,
+//             (const unsigned char *)hashBuff,
+//             32,
+//             (unsigned char *)outBuff,
+//             &olen, outBuffSize,
+//             mbedtls_ctr_drbg_random,
+//             &ctr_drbg ) ) != 0 )
+//     {
+//         goto exit;
+//     }
+
+//     exit:
+//     mbedtls_ctr_drbg_free( &ctr_drbg );
+//     mbedtls_entropy_free( &entropy );
+//     return olen;
+// }
+
 size_t AP_PDRL_Logger::encryptHashUsingPublicKey(unsigned char* hashBuff,unsigned char* outBuff,size_t outBuffSize)
 {
     mbedtls_ctr_drbg_context ctr_drbg;
     mbedtls_entropy_context entropy;
+    mbedtls_pk_context pk;                   // CHANGED: moved up from below
     int ret = 0;
     size_t olen = 0;
     const char *pers = "rsa_encrypt";
 
     mbedtls_ctr_drbg_init( &ctr_drbg );
     mbedtls_entropy_init( &entropy );
+    mbedtls_pk_init( &pk );                  // CHANGED: moved up from below
 
     if( ( ret = mbedtls_ctr_drbg_seed( &ctr_drbg, mbedtls_entropy_func, &entropy,(const unsigned char *) pers,
             strlen( pers ) ) ) != 0 )
     {
-        return olen;
+        goto exit;                           // CHANGED: was "return olen;"
     }
 
-    mbedtls_pk_context pk;
-    mbedtls_pk_init(&pk);
     if( ( ret = mbedtls_pk_parse_public_key( &pk,(unsigned char*)pdrlPublicKey ,strlen(pdrlPublicKey)+1) ) != 0 )
     {
         goto exit;
     }
+
     if( ( ret = mbedtls_pk_encrypt( &pk,
             (const unsigned char *)hashBuff,
             32,
@@ -1477,14 +1532,17 @@ size_t AP_PDRL_Logger::encryptHashUsingPublicKey(unsigned char* hashBuff,unsigne
             mbedtls_ctr_drbg_random,
             &ctr_drbg ) ) != 0 )
     {
+        olen = 0;                            // NEW: make sure failure returns 0
         goto exit;
     }
 
-    exit:
+exit:
+    mbedtls_pk_free( &pk );                  // NEW: frees the key memory (fixes the leak)
     mbedtls_ctr_drbg_free( &ctr_drbg );
     mbedtls_entropy_free( &entropy );
     return olen;
 }
+
 
 void AP_PDRL_Logger::clearLogFile()
 {

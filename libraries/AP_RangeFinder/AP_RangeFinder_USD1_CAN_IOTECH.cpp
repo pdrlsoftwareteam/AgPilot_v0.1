@@ -216,7 +216,7 @@ void AP_CANDataDistribuer_IOTECH::handle_frame(AP_HAL::CANFrame &frame)
 			// Convert to meters (scaled down)
 			uint32_t altitude_val = (uint16_t)(alt / 10000);
 		    // --- Protection: if value ≥ 16 meters, set to zero ---
-		    if (altitude_val >= rngfndInst[i]->max_distance_cm()) {   // 1600 cm = 16 m
+		    if (altitude_val >= (uint32_t)rngfndInst[i]->max_distance_cm()) {   // 1600 cm = 16 m
 		        altitude_val = 0;
 		    }
 			rngfndInst[i]->_distance_sum += altitude_val * 0.01f;   // convert cm → m if needed

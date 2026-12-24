@@ -55,6 +55,14 @@ private:
 	static AP_PDRL_COMMANDER* m_pInstance;
 	bool isUnlocked = false;
 	uint32_t lastUnlock = 0;
+
+	// FIX: reply channel + private copy of the flight-log signature
+	mavlink_channel_t replyChan = MAVLINK_COMM_0;   // channel the last COMMAND_TRANSFER came in on
+	uint8_t  logSigBuf[512] = {0};                  // 344-char Base64 signature fits easily
+	uint16_t logSigLen = 0;                         // 0 = no valid signature
+	uint16_t logSigFileId = 0;
+	uint32_t logSigTimeMs = 0;
+
 	AP_PDRL_COMMANDER();
 	~AP_PDRL_COMMANDER();
 
@@ -93,6 +101,18 @@ public:
 			uint64_t data_len,
 			uint64_t item_count,
 			uint8_t* command_buff);
+
+	// FIX: send a COMMAND_TRANSFER reply right now on replyChan (no shared cmdSend, no queue)
+	void sendCommandNow(
+			uint16_t item_offset,
+			uint8_t command,
+			uint8_t command_type,
+			uint8_t is_ack_required,
+			uint64_t data_len,
+			uint64_t item_count,
+			uint8_t* command_buff);
+	void setReplyChannel(mavlink_channel_t c){ replyChan = c; }
+
 	void handleHashToSign(mavlink_command_transfer_t* packet);
 	void parseCommand(const mavlink_message_t &msg);
 	void sendSdcardStatus();

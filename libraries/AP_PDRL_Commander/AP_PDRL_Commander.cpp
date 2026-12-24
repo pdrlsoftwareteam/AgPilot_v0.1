@@ -204,56 +204,199 @@ void AP_PDRL_COMMANDER::sendLogFile(mavlink_command_transfer_t *rcvedPacket)
 	}
 }
 
+// void AP_PDRL_COMMANDER::sendLogFileSignature(mavlink_command_transfer_t *rcvedPacket)
+// {
+// 	uint8_t offsetCnt = rcvedPacket->item_offset;
+// 	uint8_t dataBuff[100]= {0};
+// 	if(offsetCnt != 0)
+// 	{
+// 		memcpy(dataBuff,keyStore->temp5kBuff+(offsetCnt*100),100);
+// 		sendCommand(offsetCnt,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,100,(uint64_t)CurrentLogFileSize,dataBuff);
+// 		return;
+// 	}
+
+// 	AP_PDRL_Logger *m_AP_PDRL_Logger = AP_PDRL_Logger::getInstance();
+
+// 	memset(keyStore->temp5kBuff,0,sizeof(keyStore->temp5kBuff));
+// 	CurrentLogFileSize = m_AP_PDRL_Logger->getFileSignature(rcvedPacket->command_buff,keyStore->temp5kBuff,sizeof(keyStore->temp5kBuff));
+// 	if(CurrentLogFileSize == (uint64_t)-1)
+// 	{
+// 		sendCommand(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,0,0,dataBuff);
+// 		return;
+// 	}
+
+// 	memcpy(dataBuff,keyStore->temp5kBuff,100);
+// 	sendCommand(offsetCnt,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,100,(uint64_t)CurrentLogFileSize,dataBuff);
+// 	return;
+// }
+
+//void AP_PDRL_COMMANDER::sendLogFileSignature(mavlink_command_transfer_t *rcvedPacket)
+//{
+//	const uint8_t  offsetCnt = rcvedPacket->item_offset;   // part number (0, 1, 2 ...)
+//	const uint16_t fileId = (uint16_t)(rcvedPacket->command_buff[1] << 8 | rcvedPacket->command_buff[0]);
+//	uint8_t dataBuff[100] = {0};
+//
+//	// ---- parts 1, 2, 3 ... : send from our own copy, no hashing ----
+//	if(offsetCnt != 0)
+//	{
+//		if(logSigLen == 0)
+//		{
+//			// no valid signature -> failure reply
+//			sendCommandNow(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,0,0,dataBuff);
+//			return;
+//		}
+//		const uint32_t start = (uint32_t)offsetCnt * 100;
+//		if(start < logSigLen)
+//		{
+//			const uint32_t n = MIN((uint32_t)100, (uint32_t)logSigLen - start);
+//			memcpy(dataBuff, logSigBuf + start, n);
+//		}
+//		// past the end: zeros, the GCS sees offset*100 > count and finishes
+//		sendCommandNow(offsetCnt,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,100,(uint64_t)logSigLen,dataBuff);
+//		return;
+//	}
+//
+//	// ---- part 0 ----
+//	// FIX: if the same file was signed in the last 30 s (GCS retry / double click), reuse it - no new hash
+//	const uint32_t now = AP_HAL::millis();
+//	const bool reuse = (logSigLen > 0) && (fileId == logSigFileId) && ((now - logSigTimeMs) < 30000);
+//
+//	if(!reuse)
+//	{
+//		AP_PDRL_Logger *m_AP_PDRL_Logger = AP_PDRL_Logger::getInstance();
+//		memset(keyStore->temp5kBuff,0,sizeof(keyStore->temp5kBuff));
+//
+//		size_t sigLen = m_AP_PDRL_Logger->getFileSignature(rcvedPacket->command_buff,keyStore->temp5kBuff,sizeof(keyStore->temp5kBuff));
+//
+//		lastUnlock = AP_HAL::millis();   // FIX: FC was busy hashing, keep the GCS unlock alive
+//		gcs().send_text(MAV_SEVERITY_INFO, "SIG: len=%u", (unsigned)sigLen);   // DEBUG
+//
+//		// FIX: (size_t)-1 works on the 32-bit FC; 0 = encryption failed; too big = bad
+//		if( (sigLen == (size_t)-1) || (sigLen == 0) || (sigLen > sizeof(logSigBuf)) )
+//		{
+//			logSigLen = 0;
+//			CurrentLogFileSize = 0;
+//			sendCommandNow(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,0,0,dataBuff);
+//			return;
+//		}
+//
+//		// keep our own copy, so other code using temp5kBuff cannot change it
+//		memset(logSigBuf, 0, sizeof(logSigBuf));
+//		memcpy(logSigBuf, keyStore->temp5kBuff, sigLen);
+//		logSigLen    = (uint16_t)sigLen;
+//		logSigFileId = fileId;
+//		logSigTimeMs = AP_HAL::millis();
+//	}
+//
+//	CurrentLogFileSize = logSigLen;
+//	memcpy(dataBuff, logSigBuf, 100);
+//	sendCommandNow(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,100,(uint64_t)logSigLen,dataBuff);
+//}
+
 void AP_PDRL_COMMANDER::sendLogFileSignature(mavlink_command_transfer_t *rcvedPacket)
 {
-	uint8_t offsetCnt = rcvedPacket->item_offset;
-	uint8_t dataBuff[100]= {0};
+	const uint32_t partSize  = 100;                        // bytes sent in one packet
+	const uint8_t  offsetCnt = rcvedPacket->item_offset;   // part number (0, 1, 2 ...)
+	const uint16_t fileId = (uint16_t)((rcvedPacket->command_buff[1] << 8) | rcvedPacket->command_buff[0]);
+	uint8_t dataBuff[partSize] = {0};
+
+	// ---- parts 1, 2, 3 ... : send from the saved copy, no hashing ----
 	if(offsetCnt != 0)
 	{
-		memcpy(dataBuff,keyStore->temp5kBuff+(offsetCnt*100),100);
-		sendCommand(offsetCnt,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,100,(uint64_t)CurrentLogFileSize,dataBuff);
+		if(logSigLen == 0)
+		{
+			// no valid signature: send failure reply
+			sendCommandNow(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,0,0,dataBuff);
+			return;
+		}
+
+		const uint32_t startPos = (uint32_t)offsetCnt * partSize;
+		if(startPos < logSigLen)
+		{
+			const uint32_t n = MIN(partSize, (uint32_t)logSigLen - startPos);
+			memcpy(dataBuff, logSigBuf + startPos, n);
+		}
+
+		// past the end, dataBuff stays all zeros and the GCS finishes
+		sendCommandNow(offsetCnt,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,partSize,(uint64_t)logSigLen,dataBuff);
 		return;
 	}
 
-	AP_PDRL_Logger *m_AP_PDRL_Logger = AP_PDRL_Logger::getInstance();
+	// ---- part 0 : create the signature, or reuse it if made in the last 30 s ----
+	const uint32_t now = AP_HAL::millis();
+	const bool reuse = (logSigLen > 0) && (fileId == logSigFileId) && ((now - logSigTimeMs) < 30000);
 
-	memset(keyStore->temp5kBuff,0,sizeof(keyStore->temp5kBuff));
-	CurrentLogFileSize = m_AP_PDRL_Logger->getFileSignature(rcvedPacket->command_buff,keyStore->temp5kBuff,sizeof(keyStore->temp5kBuff));
-	if(CurrentLogFileSize == (uint64_t)-1)
+	if(!reuse)
 	{
-		sendCommand(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,0,0,dataBuff);
-		return;
+		AP_PDRL_Logger *m_AP_PDRL_Logger = AP_PDRL_Logger::getInstance();
+		memset(keyStore->temp5kBuff, 0, sizeof(keyStore->temp5kBuff));
+
+		const size_t sigLen = m_AP_PDRL_Logger->getFileSignature(rcvedPacket->command_buff,keyStore->temp5kBuff,sizeof(keyStore->temp5kBuff));
+
+		lastUnlock = AP_HAL::millis();   // hashing takes time, so keep the GCS unlock alive
+		gcs().send_text(MAV_SEVERITY_INFO, "SIG: len=%u", (unsigned)sigLen);   // DEBUG: remove later
+
+		// -1 = error, 0 = encryption failed, too big = does not fit
+		if((sigLen == (size_t)-1) || (sigLen == 0) || (sigLen > sizeof(logSigBuf)))
+		{
+			logSigLen = 0;
+			CurrentLogFileSize = 0;
+			sendCommandNow(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,0,0,dataBuff);
+			return;
+		}
+
+		// save our own copy, because other code also uses temp5kBuff
+		memset(logSigBuf, 0, sizeof(logSigBuf));
+		memcpy(logSigBuf, keyStore->temp5kBuff, sigLen);
+		logSigLen    = (uint16_t)sigLen;
+		logSigFileId = fileId;
+		logSigTimeMs = AP_HAL::millis();
 	}
 
-	memcpy(dataBuff,keyStore->temp5kBuff,100);
-	sendCommand(offsetCnt,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,100,(uint64_t)CurrentLogFileSize,dataBuff);
-	return;
+	CurrentLogFileSize = logSigLen;
+	memcpy(dataBuff, logSigBuf, MIN(partSize, (uint32_t)logSigLen));
+	sendCommandNow(0,COMMAND_GET_FLIGHT_LOG,COMMAND_TYPE_GET,0,partSize,(uint64_t)logSigLen,dataBuff);
 }
 
 void AP_PDRL_COMMANDER::sendPostLogFileSignature(mavlink_command_transfer_t *rcvedPacket)
 {
 	uint8_t dataBuff[100]= {0};
-	uint8_t offsetCnt = rcvedPacket->item_offset;
+	const uint8_t offsetCnt = rcvedPacket->item_offset;
 
 	if(offsetCnt != 0)
 	{
-		memcpy(dataBuff,keyStore->temp5kBuff+(offsetCnt*100),100);
-		sendCommand(offsetCnt,COMMAND_GET_DRONE_PRIVATE_KEY,COMMAND_TYPE_GET,0,100,(uint64_t)CurrentLogFileSize,dataBuff);
+		if(CurrentPostLogFileSize == 0)
+		{
+			sendCommandNow(0,COMMAND_GET_DRONE_PRIVATE_KEY,COMMAND_TYPE_GET,0,0,0,dataBuff);
+			return;
+		}
+		const uint32_t startPos = (uint32_t)offsetCnt * 100;
+				if(startPos + 100 <= sizeof(keyStore->temp5kBuff))
+				{
+					memcpy(dataBuff,keyStore->temp5kBuff+startPos,100);
+				}
+		sendCommandNow(offsetCnt,COMMAND_GET_DRONE_PRIVATE_KEY,COMMAND_TYPE_GET,0,100,CurrentPostLogFileSize,dataBuff);
 		return;
 	}
 	AP_PDRL_Logger *m_AP_PDRL_Logger = AP_PDRL_Logger::getInstance();
 
 	memset(keyStore->temp5kBuff,0,sizeof(keyStore->temp5kBuff));
-    CurrentLogFileSize = m_AP_PDRL_Logger->getPostFileSignature(rcvedPacket->command_buff,keyStore->temp5kBuff,sizeof(keyStore->temp5kBuff));
-	if(CurrentLogFileSize == (uint64_t)-1)
+	logSigLen = 0;   // temp5kBuff is reused here, so drop the cached flight-log signature too
+
+	size_t sigLen = m_AP_PDRL_Logger->getPostFileSignature(rcvedPacket->command_buff,keyStore->temp5kBuff,sizeof(keyStore->temp5kBuff));
+
+	lastUnlock = AP_HAL::millis();   // FIX: FC was busy hashing, keep the GCS unlock alive
+
+	if( (sigLen == (size_t)-1) || (sigLen == 0) )
 	{
-		sendCommand(0,COMMAND_GET_DRONE_PRIVATE_KEY,COMMAND_TYPE_GET,0,0,0,dataBuff);
+		CurrentPostLogFileSize = 0;
+		sendCommandNow(0,COMMAND_GET_DRONE_PRIVATE_KEY,COMMAND_TYPE_GET,0,0,0,dataBuff);
 		return;
 	}
 
+	CurrentPostLogFileSize = sigLen;
 	memcpy(dataBuff,keyStore->temp5kBuff,100);
-	sendCommand(offsetCnt,COMMAND_GET_DRONE_PRIVATE_KEY,COMMAND_TYPE_GET,0,100,(uint64_t)CurrentLogFileSize,dataBuff);
-	return;
+	sendCommandNow(0,COMMAND_GET_DRONE_PRIVATE_KEY,COMMAND_TYPE_GET,0,100,CurrentPostLogFileSize,dataBuff);
 }
 
 void AP_PDRL_COMMANDER::sendSprayStatus()
@@ -302,6 +445,57 @@ void AP_PDRL_COMMANDER::sendCommand(
 	cmdSend.item_count = item_count;
 	memcpy(cmdSend.command_buff,command_buff,data_len);
 	gcs().send_message(MSG_COMMAND_TRANSFER);
+}
+
+/*
+  FIX: send a COMMAND_TRANSFER reply straight away on the channel the request came from.
+  Why: sendCommand() only fills ONE shared cmdSend and sets a "please send" flag. The message
+  goes out later in update_send(). Before that it can be
+    - overwritten by any other sendCommand() call (e.g. sendSprayStatus()),
+    - silently dropped if update_send() runs inside the delay callback,
+    - silently dropped if the UART TX buffer is full (no CHECK_PAYLOAD_SIZE).
+  Sending here, with the channel lock held and a space check, avoids all three.
+  (Same pattern ArduPilot uses for COMMAND_ACK in handle_command_long.)
+*/
+void AP_PDRL_COMMANDER::sendCommandNow(
+		uint16_t item_offset,
+		uint8_t command,
+		uint8_t command_type,
+		uint8_t is_ack_required,
+		uint64_t data_len,
+		uint64_t item_count,
+		uint8_t* command_buff
+)
+{
+	if(data_len > 100)
+	{
+		data_len = 100;
+	}
+	uint8_t buf[100] = {0};
+	if((command_buff != nullptr) && (data_len > 0))
+	{
+		memcpy(buf, command_buff, data_len);
+	}
+
+	bool sent = false;
+	{
+		WITH_SEMAPHORE(comm_chan_lock(replyChan));
+		if(HAVE_PAYLOAD_SPACE(replyChan, COMMAND_TRANSFER))
+		{
+			mavlink_msg_command_transfer_send(replyChan, command, command_type, is_ack_required,
+			                                  data_len, item_count, item_offset, buf);
+			sent = true;
+		}
+	}
+
+	if(sent)
+	{
+		gcs().send_text(MAV_SEVERITY_INFO, "228 sent cmd=%u off=%u", (unsigned)command, (unsigned)item_offset);   // DEBUG
+		return;
+	}
+
+	// no room right now: fall back to the normal queue (goes out on the next update_send)
+	sendCommand(item_offset, command, command_type, is_ack_required, data_len, item_count, buf);
 }
 
 void AP_PDRL_COMMANDER::handleHashToSign(mavlink_command_transfer_t* packet)
@@ -587,5 +781,3 @@ void AP_PDRL_COMMANDER::sendSdcardStatus()
     uint8_t len = strlen(Status);
     sendCommand(0, COMMAND_GET_SDCARD_STATUS, COMMAND_TYPE_GET, 0, len, 1, (uint8_t*)Status);
 }
-
-

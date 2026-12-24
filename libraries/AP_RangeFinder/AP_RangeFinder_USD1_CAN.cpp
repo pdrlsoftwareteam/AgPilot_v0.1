@@ -81,8 +81,10 @@ void AP_CANDataDistribuer::handle_frame(AP_HAL::CANFrame &frame)
     		if((AP_HAL::millis() - now_us) > 250)
     		{
     	     	now_us = AP_HAL::millis();
+				// gcs().send_text(MAV_SEVERITY_INFO,"Id: %lu b[0]:%d b[1]:%d b[2]:%d b[3]:%d b[4]:%d b[5]:%d b[6]:%d b[7]:%d",
+				// 											frame.id,frame.data[0],frame.data[1],frame.data[2],frame.data[3],frame.data[4],frame.data[5],frame.data[6],frame.data[7]);
 				gcs().send_text(MAV_SEVERITY_INFO,"Id: %lu b[0]:%d b[1]:%d b[2]:%d b[3]:%d b[4]:%d b[5]:%d b[6]:%d b[7]:%d",
-															frame.id,frame.data[0],frame.data[1],frame.data[2],frame.data[3],frame.data[4],frame.data[5],frame.data[6],frame.data[7]);
+															(unsigned long)frame.id,frame.data[0],frame.data[1],frame.data[2],frame.data[3],frame.data[4],frame.data[5],frame.data[6],frame.data[7]);
 				WITH_SEMAPHORE(rngfndInst[i]->_msem);
 				return;
     		}
