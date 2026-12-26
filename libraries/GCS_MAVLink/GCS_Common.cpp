@@ -1032,6 +1032,7 @@ bool GCS_MAVLINK::should_send_message_in_delay_callback(const ap_message id) con
     case MSG_HEARTBEAT:
     case MSG_HIGH_LATENCY2:
     case MSG_AUTOPILOT_VERSION:
+    case MSG_COMMAND_TRANSFER:   // FIX
         return true;
     default:
         return false;
@@ -3787,6 +3788,7 @@ void GCS_MAVLINK::handle_data_transfer(const mavlink_message_t &msg)
 void GCS_MAVLINK::handle_command_transfer(const mavlink_message_t &msg)
 {
     AP_PDRL_COMMANDER* commander = AP_PDRL_COMMANDER::getInstance();
+    commander->setReplyChannel(chan);   // FIX
     commander->parseCommand(msg);
 }
 
@@ -6071,6 +6073,7 @@ bool GCS_MAVLINK::try_send_message(const enum ap_message id)
         break;
 
     case MSG_COMMAND_TRANSFER:
+        CHECK_PAYLOAD_SIZE(COMMAND_TRANSFER);   // FIX
         send_command_tranfer();
         break;
     default:
